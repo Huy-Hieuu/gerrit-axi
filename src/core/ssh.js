@@ -96,6 +96,9 @@ export function assertSafeConnection(conn, sources = {}) {
  * refers to; a `dependsOn` entry also says whether that revision is still that
  * change's current patch set (see `fillNeededByCurrency` for `neededBy`).
  *
+ * `reviewers` adds `allReviewers`, everyone on the change whether or not they
+ * have voted, which is how a publish confirms the reviewers it asked for.
+ *
  * This is an allowlist, not a passthrough: a caller names a key here, never a
  * flag string, so nothing a caller supplies can become an element of argv.
  *
@@ -104,6 +107,7 @@ export function assertSafeConnection(conn, sources = {}) {
 export const DETAIL_QUERY_FLAGS = Object.freeze({
   comments: '--comments',
   dependencies: '--dependencies',
+  reviewers: '--all-reviewers',
 });
 
 /**

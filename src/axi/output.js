@@ -3,9 +3,10 @@
 /**
  * Serialisation, and the one place an error becomes a record.
  *
- * Two formats, one document: TOON by default, strict JSON under `--json`. Both
- * carry the same keys, so a consumer that switches format does not have to
- * relearn the field names.
+ * Two formats: TOON by default, strict JSON under `--json`. JSON is the complete
+ * document; TOON is that document cut to what the next step needs (compact.js),
+ * under the same field names, so a consumer that switches format does not have
+ * to relearn them. An error record is whole in both.
  *
  * Everything goes to stdout, a failure included, as a typed record with `ok`
  * false in the same format as the data: a consumer reads one stream, parses one

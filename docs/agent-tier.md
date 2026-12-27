@@ -19,13 +19,16 @@ gerrit-axi status --query '<query>'    an arbitrary Gerrit query
     --limit <n>                        maximum changes to fetch (default 100)
     --fields <a,b>                     add columns, the labels or votes table, or all
 
-gerrit-axi show <change>...            full review state, one record per change
+gerrit-axi show <change>...            where each change stands and what blocks its submit
+    --unresolved                       also emit the comment threads still open
+    --comments                         also emit every inline comment
+    --bots | --humans                  of those comments: only / never machine-generated
     --messages <n|all>                 also emit that many cover messages (default 0)
-    --comments                         also emit the inline comments
-    --bots | --humans                  with --comments: only / never machine-generated
     --full                             whole message and comment bodies (see below)
+    --fields <a,b>                     add columns, a table by name, or all
 
 gerrit-axi comments <change>...        inline review comments on every change named
+    --unresolved                       only the threads still open
     --bots | --humans                  only / never machine-generated
     --full                             whole comment bodies
 
@@ -33,6 +36,7 @@ gerrit-axi auth status                 whether the stored credential still works
 
 gerrit-axi publish --stack --topic <t> each commit on HEAD becomes its own change, under topic <t>
 gerrit-axi publish --squash            the commits on HEAD become one change
+    --reviewer <a,b>                   ask these emails or usernames to review; may be repeated
     --wip                              publish as work in progress and verify by readback
     --branch <b>                       the branch to propose against (default: the server's default)
 
@@ -66,51 +70,61 @@ gerrit-axi dashboard --ambient         the view a session-start hook prints (see
 
 Global options: `--json`, `--host`, `--user`, `--port`, `--project`,
 `--rest-base`, `-h/--help`, `-v/-V/--version` (the bare version). As with
-`gerrit`, every option is listed in `gerrit-axi --help` too, and
-`gerrit-axi <command> --help` prints only that command's options, arguments and
-examples. An option a command does not take is refused,
+`gerrit`, every option is listed in `gerrit-axi --help` too, one synopsis per
+command, and `gerrit-axi <command> --help` explains that command's options. An option a command does not take is refused,
 never dropped, and the error record lists the options it does take — see
 [Failures](#failures).
 
 ## Records, not layout
 
 Output is [TOON](https://toonformat.dev) on stdout, or strict JSON with `--json`.
-Both carry the same keys.
+JSON is the complete record.
+TOON is that record cut to what the next step needs, under the same field names, because an agent pays for every token it reads.
+
+- A null, an empty table and a flag at its default are left out, and so are `ok: true` and `op`.
+  An absent key means there is nothing to report.
+- A column that would hold the same non-answer on every row is left out, `change` included when only one change was asked about.
+- Timestamps, full object names, refs and hosts are left out.
+  `--fields` on `show` and `status` brings columns back by name, and `--json` has them all.
+- A failure, a label that blocks a submit, a change the server did not return, a replaced parent, and anything a write did other than what was asked are never left out.
+  Error records are the same in both formats.
 
 ```console
 $ gerrit-axi show 200101 200102 200103
-ok: true
-op: show
-count: 3
-missing: []
-changes[3]{change,subject,project,branch,topic,owner,status,wip,submit,submittable,blocked_on,patch_set,revision,ref,updated,created,url}:
-  200101,Split the queue reader out of the daemon,acme/apps/widget-console,main,stack-of-three,ada,NEW,false,OK,true,"",4,aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,refs/changes/01/200101/4,"2026-07-31T22:13:20.000Z","2026-07-20T08:26:40.000Z","https://gerrit.example.com/c/acme/apps/widget-console/+/200101"
-  200102,Give the queue reader its own retry ceiling,acme/apps/widget-console,main,stack-of-three,ada,NEW,false,NOT_READY,false,"Xylophone-Gate,Zebu-Herding",2,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,refs/changes/02/200102/2,"2026-08-02T02:00:00.000Z","2026-07-21T12:13:20.000Z","https://gerrit.example.com/c/acme/apps/widget-console/+/200102"
-  200103,Wire the retry ceiling to the managed configuration,acme/apps/widget-console,main,stack-of-three,ada,NEW,true,NOT_READY,false,Quokka-Review,1,cccccccccccccccccccccccccccccccccccccccc,refs/changes/03/200103/1,"2026-08-03T05:46:40.000Z","2026-07-22T16:00:00.000Z","https://gerrit.example.com/c/acme/apps/widget-console/+/200103"
-labels[7]{change,label,status,blocking,by}:
-  200101,Quokka-Review,OK,false,grace
-  200101,Xylophone-Gate,OK,false,buildbot
-  200102,Quokka-Review,OK,false,grace
-  200102,Xylophone-Gate,NEED,true,null
-  200102,Zebu-Herding,NEED,true,null
-  200103,Quokka-Review,REJECT,true,alan
-  200103,Xylophone-Gate,OK,false,buildbot
-votes[6]{change,label,value,by,granted}:
-  200101,Quokka-Review,2,grace,"2026-07-31T21:56:40.000Z"
-  200101,Xylophone-Gate,1,buildbot,"2026-07-31T22:05:00.000Z"
-  200102,Quokka-Review,2,grace,"2026-08-02T01:43:20.000Z"
-  200103,Quokka-Review,1,grace,"2026-08-02T15:53:20.000Z"
-  200103,Quokka-Review,-2,alan,"2026-08-03T03:00:00.000Z"
-  200103,Xylophone-Gate,1,buildbot,"2026-08-02T18:40:00.000Z"
-depends_on[2]{change,related,revision,ref,current}:
-  200102,200101,aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,refs/changes/01/200101/4,true
-  200103,200102,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,refs/changes/02/200102/1,false
-needed_by[2]{change,related,revision,ref,current}:
-  200101,200102,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,refs/changes/02/200102/2,true
-  200102,200103,cccccccccccccccccccccccccccccccccccccccc,refs/changes/03/200103/1,true
+changes[3]{change,subject,status,wip,submit,patch_set}:
+  200101,Split the queue reader out of the daemon,NEW,false,OK,4
+  200102,Give the queue reader its own retry ceiling,NEW,false,NOT_READY,2
+  200103,Wire the retry ceiling to the managed configuration,NEW,true,NOT_READY,1
+blocking[3]{change,label,status,votes}:
+  200102,Xylophone-Gate,NEED,none
+  200102,Zebu-Herding,NEED,none
+  200103,Quokka-Review,REJECT,grace +1 alan -2
+depends_on[2]{change,related,current}:
+  200102,200101,true
+  200103,200102,false
 ```
 
-Four properties are the point of that shape, and each one replaces a thing a
+`blocking` has one row per label that stops a submit, with the votes cast on it.
+`wip` appears when a change is work in progress, and `current` when a parent has been replaced or may have been.
+Where the server refuses a submit without naming a label, `notes` says so, and `rule_errors` carries its words when a submit rule failed.
+`--fields` adds the `labels`, `votes`, `depends_on` and `needed_by` tables whole, any `changes` column, or `all` of both.
+
+`show <change> --unresolved` is everything there is to do on a change in one call: the above, and the comment threads still open.
+
+```console
+$ gerrit-axi show 200103 --unresolved
+changes[1]{change,subject,status,wip,submit,patch_set}:
+  200103,Wire the retry ceiling to the managed configuration,NEW,true,NOT_READY,1
+blocking[1]{label,status,votes}:
+  Quokka-Review,REJECT,grace +1 alan -2
+depends_on[1]{related,current}:
+  200102,false
+comments[2]{file,line,patch_set,author,bot,id,in_reply_to,message}:
+  src/main/java/com/acme/widget/RetryCeiling.java,18,1,review-assistant,true,stk0002,null,"[issue] The managed value is read before the provider is bound."
+  src/main/java/com/acme/widget/RetryCeiling.java,18,1,alan,false,stk0003,stk0002,"Right, and the parent change has to land first."
+```
+
+Four properties are the point of the complete record, and each one replaces a thing a
 shell script screen-scraping `gerrit`'s table had to do by hand:
 
 - **One invocation, a whole list.** A watch following a nine-change stack makes
@@ -121,7 +135,7 @@ shell script screen-scraping `gerrit`'s table had to do by hand:
   the endpoint offers.
 - **Labels are keyed by name, never by column.** Per-change scalars live in
   `changes`; anything per-label lives in `labels` and `votes`, joined on
-  `(change, label)`. `200102` above carries a label the other two do not, and it
+  `(change, label)`. `200102` carries a label the other two do not, and it
   arrives as an extra row — no header changes, so nothing a consumer reads by
   name moves. `blocked_on` is the server's own blocking-label list, joined, for a
   watch that wants to diff one string; the `labels` table is the authority.
@@ -147,32 +161,29 @@ query fails, which does not fail `show`.
 
 `status` is the list view, so its rows are short: `change`, `subject`, `status`
 and `submit`, enough to pick a change, and no `labels` or `votes` table.
-`--fields` adds to them. A `changes` column of `show` adds that column, `labels`
+`--fields` adds to them, under `--json` too. A `changes` column of `show` adds that column, `labels`
 or `votes` adds that table, and `all` adds every column and both tables, as
-`show` carries them. Columns keep the row's own order whatever order they are
+`show --fields all` carries them. Columns keep the row's own order whatever order they are
 named in, and a name that is none of these is refused before the server is
 asked, with the ones that are:
 
 ```console
 $ gerrit-axi status mine --fields owner,blocked_on
-ok: true
-op: status
-count: 3
-more: false
 changes[3]{change,subject,owner,status,submit,blocked_on}:
   200103,Wire the retry ceiling to the managed configuration,ada,NEW,NOT_READY,Quokka-Review
   200102,Give the queue reader its own retry ceiling,ada,NEW,NOT_READY,"Xylophone-Gate,Zebu-Herding"
   200101,Split the queue reader out of the daemon,ada,NEW,OK,""
-help[2]: Run `gerrit-axi show <change>... --comments` for the full review state of a listed change,"Run `gerrit-axi submit <change>` for a change the server marks submittable: 200101"
+help[2]: Run `gerrit-axi show <change>... --unresolved` for what blocks submit and the open comments,"Run `gerrit-axi submit <change>` for a change the server marks submittable: 200101"
 ```
 
 ## Next steps
 
 A document ends with `help[]`, the next steps as complete commands, only where
-the next step is not obvious: after a list (`status`), after a write (`publish`,
-`message`, `comment`, `reply`, a `submit` the server did not report as merged),
-after a `watch`, and
-whenever something was held back. A detail view that answers whole, such as `show`, and a
+the next step is not obvious: after a list (`status`), after a `publish` that
+left a change behind or made one submittable, after a `submit` the server did not
+report as merged, after a `watch`, and whenever something was held back.
+Under `--json` a `publish`, `message`, `comment` or `reply` also names the call
+that reads its result back. A detail view that answers whole, such as `show`, and a
 confirmation, such as `ready` or a merged `submit`, carry none, and the key is absent
 rather than empty. A failure's `help[]` is the command that fixes or diagnoses it,
 when one exists; it never says "see `--help`".
@@ -192,7 +203,7 @@ The `status mine` under [Records, not layout](#records-not-layout) ends with a
 submittable. Those lines read the whole row, so what they name does not depend
 on the `--fields` asked for.
 
-`status` also carries `more`, the server's word that `--limit` cut the page
+`status --json` also carries `more`, the server's word that `--limit` cut the page
 short; when it is true the last line of `help` repeats the call with the limit
 raised tenfold. `help` is prose for whoever reads the log, not a field to branch
 on.
@@ -201,7 +212,7 @@ on.
 
 A cover message or inline comment can run to thousands of characters, and a
 bot's usually does. Both tables carry the body cut to its first 1000 characters
-by default, with the row saying so: `chars` is the whole body's length and
+by default, with the row saying so (in TOON, only when some body was cut): `chars` is the whole body's length and
 `truncated` is `true`. No marker is mixed into the text, so `message` is always
 the body's own characters and a consumer can compare it. The cut is by
 character, never through a surrogate pair. `--full`, on `show` and `comments`,
@@ -211,7 +222,7 @@ lifts it, and `help` names that call only when a body was actually cut:
 help[1]: Run `gerrit-axi comments 200103 --full` for the full text of 1 truncated body (longest 8432 chars)
 ```
 
-`show --full` without `--messages` or `--comments` is refused: nothing it could
+`show --full` without `--messages`, `--comments` or `--unresolved` is refused: nothing it could
 apply to is emitted.
 
 ## The dashboard
@@ -222,19 +233,15 @@ dashboard groups them. Usage is for `--help`.
 
 ```console
 $ gerrit-axi
-ok: true
-op: dashboard
 bin: ~/.local/bin/gerrit-axi
 description: "Gerrit code review for agents: ..."
-user: ada
-host: gerrit.example.com
 total: 6
-sections[5]{section,count,shown,more,query}:
-  your_turn,1,1,false,"attention:self status:open"
-  wip,1,1,false,"owner:self status:open is:wip"
-  outgoing,2,2,false,"owner:self status:open NOT is:wip"
-  incoming,2,2,false,"reviewer:self NOT owner:self NOT is:wip status:open"
-  cced,0,0,false,"cc:self NOT is:wip status:open"
+sections[5]{section,count}:
+  your_turn,1
+  wip,1
+  outgoing,2
+  incoming,2
+  cced,0
 entries[6]{section,change,subject,owner,submit}:
   your_turn,184458,Stop the widget from re-entering the queue twice,ada,NOT_READY
   wip,200103,Wire the retry ceiling to the managed configuration,ada,NOT_READY
@@ -242,14 +249,14 @@ entries[6]{section,change,subject,owner,submit}:
   outgoing,200101,Split the queue reader out of the daemon,ada,OK
   incoming,300202,Let the queue reader name its own thread,alan,OK
   incoming,300201,Retire the legacy widget poller,grace,NOT_READY
-help[1]: Run `gerrit-axi show 184458 --comments` for the full state of what awaits you
+help[1]: Run `gerrit-axi show 184458 --unresolved` for what blocks submit and the open comments
 ```
 
 `bin` and `description` are the ones the [ambient view](#session-integration)
 prints. `sections` is the summary, one row per section whether or not anything matched:
-`count` is how many changes it holds, `shown` how many rows of `entries` carry it,
-and `more` whether any were held back, by the ten-row cap (`--rows` raises it, to
-at most 100) or by the server. `query` is the Gerrit query that reproduces the
+`count` is how many changes it holds. Under `--json` a row adds `shown`, how many rows of `entries` carry it,
+`more`, whether any were held back, by the ten-row cap (`--rows` raises it, to
+at most 100) or by the server, and `query`, the Gerrit query that reproduces the
 section on its own, ready for `status --query`. `entries` is keyed on
 `(section, change)`: a change that is both your turn and your outgoing review
 appears under each, as it does on Gerrit's dashboard, and `total` counts it once.
@@ -343,20 +350,20 @@ typed rather than implied:
 
 ```console
 $ gerrit-axi comments 200103
-ok: true
-op: comments
-count: 3
-comments[3]{change,file,line,patch_set,author,bot,bot_kind,unresolved,severity,id,in_reply_to,updated,message,chars,truncated}:
-  200103,/PATCHSET_LEVEL,null,1,review-assistant,true,ai-review,false,null,stk0001,null,"2026-08-03T07:41:02.000Z",Reviewed patch set 1. Found 1 issue.,36,false
-  200103,src/main/java/com/acme/widget/RetryCeiling.java,18,1,review-assistant,true,ai-review,true,null,stk0002,null,"2026-08-03T07:41:03.000Z","[issue] The managed value is read before the provider is bound.",63,false
-  200103,src/main/java/com/acme/widget/RetryCeiling.java,18,1,alan,false,null,true,null,stk0003,stk0002,"2026-08-03T09:02:55.000Z","Right, and the parent change has to land first.",47,false
-help[1]: Run `gerrit-axi show 200103 --messages all` for the cover messages and where each change stands
+comments[3]{file,line,patch_set,author,bot,unresolved,id,in_reply_to,message}:
+  /PATCHSET_LEVEL,null,1,review-assistant,true,false,stk0001,null,Reviewed patch set 1. Found 1 issue.
+  src/main/java/com/acme/widget/RetryCeiling.java,18,1,review-assistant,true,true,stk0002,null,"[issue] The managed value is read before the provider is bound."
+  src/main/java/com/acme/widget/RetryCeiling.java,18,1,alan,false,true,stk0003,stk0002,"Right, and the parent change has to land first."
 ```
 
-`bot` is Gerrit's own `autogenerated:` tag convention and `bot_kind` is the
-suffix the bot declared, so a reviewer nobody has heard of is classified the
+`--unresolved` keeps the threads still open, each one whole.
+A thread's state is that of its latest comment, so one a reply has settled is gone although its first comment still says unresolved.
+It is decided before `--bots` or `--humans` takes a comment away.
+
+`bot` is Gerrit's own `autogenerated:` tag convention and `bot_kind`, under
+`--json`, is the suffix the bot declared, so a reviewer nobody has heard of is classified the
 first time it posts — see [Tier 1](configuration.md#tier-1--derived-from-the-server). `severity`
-is `null` unless [tier-3 patterns](configuration.md#tier-3--genuinely-local-convention) are
+is absent, or `null` under `--json`, unless [tier-3 patterns](configuration.md#tier-3--genuinely-local-convention) are
 configured. `chars` and `truncated` are the body's size and whether it was cut to
 its preview, as [Long bodies](#long-bodies) describes. `gerrit-axi show
 --comments` adds this same table to a `show`, so one invocation can answer a
@@ -373,6 +380,11 @@ on every call, never guessed:
 - `--squash` makes them one change: HEAD's tree on top of the base, carrying the
   oldest commit's message. The same branch always squashes to the same commit, so
   publishing it again changes nothing, and the server says "no new changes".
+
+`--reviewer <a,b>` asks people to review, by email or username, on the push itself.
+A name is refused unless it is only that, so it cannot carry another push option.
+The changes are read back afterwards, and anyone the server does not list on every one of them is under `reviewers_unconfirmed`.
+A push that made no new patch set adds nobody.
 
 The branch defaults to the one the server's HEAD names; `--branch` picks another.
 The base is read off the server rather than a remote-tracking ref, so a stale
@@ -391,29 +403,23 @@ messages only, never a tree, so the working tree and index are untouched, and
 
 ```console
 $ gerrit-axi publish --stack --topic stack-of-three
-ok: true
-op: publish
-shape: stack
-branch: main
-topic: stack-of-three
-base: e3b1f0c2a9d84c5b7f6e1a2d3c4b5a6978695a4b
-commit: cccccccccccccccccccccccccccccccccccccccc
-new_patch_sets: true
-head: cccccccccccccccccccccccccccccccccccccccc
-rewritten_from: null
-count: 3
-published[3]{commit,change_id,stamped,subject,change,patch_set,current}:
-  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,Iaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,false,Split the queue reader out of the daemon,200101,4,true
-  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,Ibbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,false,Give the queue reader its own retry ceiling,200102,2,true
-  cccccccccccccccccccccccccccccccccccccccc,Icccccccccccccccccccccccccccccccccccccccc,false,Wire the retry ceiling to the managed configuration,200103,1,true
+url: "https://gerrit.example.com/c/acme/apps/widget-console/+/<change>"
+published[3]{change,patch_set,subject}:
+  200101,4,Split the queue reader out of the daemon
+  200102,2,Give the queue reader its own retry ceiling
+  200103,1,Wire the retry ceiling to the managed configuration
+help[1]: "Run `gerrit-axi submit <change>` for a change the server marks submittable: 200101"
 ```
 
-After `published` comes the same `changes` table `show` emits, read back from the
-server after the push, then `help`: the `show` that follows the new changes, the
-`status --query 'topic:...'` that lists a stack as the server does, and after a
-squash that made a patch set, the `message` that says what it changed. `current`
-is whether the commit just pushed is now that change's current patch set, and
-`stamped` whether this publish had to give it its Change-Id.
+One change is three lines instead: `change`, `patch_set` and `url`.
+Anything more is there because it needs reading:
+
+- `notes`: the push made no new patch set, a commit pushed is not its change's current patch set, the server returned no change for a commit, or a Change-Id was added and local HEAD rewritten.
+- `server_messages`: what the server said about the push beyond its routine lines, such as a warning about the commit message or the votes a new patch set dropped.
+- `wip` when a change is work in progress, and `status` when it is not open.
+- `reviewers_unconfirmed` and `left_behind`.
+
+Under `--json` the record also has the `base`, the `commit`, `rewritten_from`, and per commit its `change_id`, whether this publish `stamped` it, and whether it is the `current` patch set, followed by the `changes` table `show` emits, read back from the server after the push.
 
 A commit dropped from HEAD leaves its change open on the server, still in the
 topic, and a server that submits topics whole would merge it with the rest. So
@@ -421,10 +427,10 @@ after a stack, `left_behind` lists the topic's open changes on this project and
 branch whose Change-Id the push did not carry, as `change`, `subject`, `url` and
 `patch_set`, and `help` names the `show` for them with the advice to abandon each
 one dropped on purpose. Nothing abandons them: this tool cannot, and a change
-left out by mistake belongs back on HEAD instead. The list is empty when there
-are none, and absent after a squash. The topic is asked after the push has
+left out by mistake belongs back on HEAD instead. The list is absent when there
+are none; under `--json` it is then empty, and absent only after a squash. The topic is asked after the push has
 succeeded, so a failure to ask does not fail the publish: `left_behind` is
-absent and `left_behind_warning` carries the reason.
+absent and a note, `left_behind_warning` under `--json`, carries the reason.
 
 `submit <change>` asks the server to submit one change. Whether it may is the
 server's decision alone, so nothing is checked first, and a refusal comes back in
@@ -441,7 +447,7 @@ help[1]: Run `gerrit-axi show 200102` for the labels blocking it (blocked_on)
 exit=5
 ```
 
-On success the record carries the change's `status` as the server reports it,
+On success the record is the change and its `status` as the server reports it,
 normally `MERGED`, and no hint: a merge is a confirmation. Submitting a change
 that has already merged is the same success, with `already_merged: true` and exit
 0, so a repeated submit is a no-op. The server refuses that submit like any
@@ -469,17 +475,8 @@ said somewhere on the change:
 
 ```console
 $ gerrit-axi message 200101 --file findings.md
-ok: true
-op: message
 change: 200101
 patch_set: 4
-revision: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-project: acme/apps/widget-console
-branch: main
-subject: Split the queue reader out of the daemon
-url: "https://gerrit.example.com/c/acme/apps/widget-console/+/200101"
-chars: 68
-help[1]: Run `gerrit-axi show 200101 --messages all` for the conversation including this message
 ```
 
 The change is looked up first, so the message is addressed to the patch set the
@@ -487,7 +484,7 @@ server has and the record names it. A change the server does not return is a
 `NOT_FOUND` error record; a refusal by Gerrit — a closed change, a missing
 permission — is `MESSAGE_REFUSED`, in the server's words. A comment on a line,
 or a reply in a thread, is [Posting an inline comment](#posting-an-inline-comment);
-reviewers are not part of this tool.
+a reviewer is asked for by [`publish --reviewer`](#publishing-and-submitting) alone.
 
 ## Posting an inline comment
 
@@ -514,20 +511,8 @@ unresolved. The record names the patch set it landed on:
 
 ```console
 $ echo 'This default is read before the provider is bound.' | gerrit-axi comment 200101 --file src/main/java/com/acme/widget/QueueReader.java --line 3
-ok: true
-op: comment
 change: 200101
 patch_set: 4
-revision: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-project: acme/apps/widget-console
-branch: main
-subject: Split the queue reader out of the daemon
-file: src/main/java/com/acme/widget/QueueReader.java
-line: 3
-in_reply_to: null
-unresolved: true
-chars: 50
-help[1]: Run `gerrit-axi comments 200101` for the inline comments, this one included
 ```
 
 `reply` takes the id the `comments` table's `id` column carries, and lands on
@@ -540,20 +525,9 @@ resolved; the record's `unresolved` is the state as sent:
 
 ```console
 $ echo 'Fixed in patch set 2.' | gerrit-axi reply 200103 stk0002 --resolve
-ok: true
-op: reply
 change: 200103
 patch_set: 1
-revision: cccccccccccccccccccccccccccccccccccccccc
-project: acme/apps/widget-console
-branch: main
-subject: Wire the retry ceiling to the managed configuration
-file: src/main/java/com/acme/widget/RetryCeiling.java
-line: 18
-in_reply_to: stk0002
 unresolved: false
-chars: 21
-help[1]: Run `gerrit-axi comments 200103` for the thread, this reply included
 ```
 
 Both need the stored token `comments` needs, for their reads; the write itself
@@ -569,11 +543,7 @@ woken once per real change, instead of re-reading the changes itself:
 
 ```console
 $ gerrit-axi watch 200102 200103
-ok: true
-op: watch
 changed: true
-count: 1
-polls: 4
 baseline: w1.eyJoIjoiZ2Vycml0LmV4YW1wbGUuY29tIiwiYyI6W3sibiI6MjAwMTAyLC...
 changes[1]{change,subject,status,patch_set,url}:
   200102,Give the queue reader its own retry ceiling,NEW,3,"https://gerrit.example.com/c/acme/apps/widget-console/+/200102"
@@ -586,8 +556,8 @@ help[2]: Run `gerrit-axi show 200102 --comments` for the full state of what chan
 ```
 
 `changes` has a row for each change that changed and `deltas` has a row for each
-thing that changed on it, joined on `change`; `polls` is how many times the
-server was asked:
+thing that changed on it, joined on `change`; `polls`, under `--json`, is how many
+times the server was asked:
 
 | `kind` | `from` → `to` | `by` |
 | --- | --- | --- |
@@ -616,7 +586,7 @@ an ordinary account often lacks; the records do not depend on that, so a
 push-based source could produce the same ones.
 
 `--timeout <secs>` ends the wait. Nothing changed by then is the same record with
-`changed: false`, empty `changes` and `deltas`, and exit 6, so the exit code
+`changed: false`, no `changes` or `deltas`, and exit 6, so the exit code
 alone tells the two outcomes apart. Without it the watch waits until something
 changes. A poll that cannot reach the server is tried again at the next
 interval, up to three in a row; the first poll must succeed, and a change it does
@@ -675,7 +645,7 @@ op: show
 error: "unknown option for show: --comment"
 code: BAD_USAGE
 kind: usage
-remedy: "Did you mean --comments? Options for show: --messages, --comments, --bots, --humans, --full. Global options: --json, --host, --user, --port, --project, --rest-base, --help, --version."
+remedy: "Did you mean --comments? Options for show: --messages, --fields, --unresolved, --comments, --bots, --humans, --full. Global options: --json, --host, --user, --port, --project, --rest-base, --help, --version."
 exit=2
 ```
 
@@ -683,7 +653,7 @@ exit=2
 
 Add `--wip` to either publish shape to send Gerrit's fixed `wip` push option.
 It accompanies the validated topic, if any.
-The returned `changes` rows contain the server's WIP state.
+The record contains the server's WIP state.
 Readback must confirm every published revision is current, open and WIP.
 Otherwise, the command fails with `WIP_NOT_CONFIRMED`.
 A push answered with "no new changes" does not by itself confirm WIP.
@@ -697,8 +667,8 @@ The revision must be a full lowercase commit ID.
 Guards are checked even for an already-active change, which otherwise succeeds without a write.
 Closed changes are refused with `READY_REFUSED`.
 
-A ready confirmation contains `ok`, `op: ready`, `change`, `patch_set`, and `revision`.
-It also contains `wip: false`, `status: NEW`, and `already_ready`.
+A ready confirmation contains `change`, `patch_set` and `wip: false`, with `already_ready: true` when nothing had to be written.
+Under `--json` it also contains `revision`, `status: NEW`, and `already_ready` either way.
 A REST readback must confirm the same patch set and revision, still open and now active.
 A mismatch fails with `READY_NOT_CONFIRMED`.
 HTTP 403 and 404 remain `FORBIDDEN` and `NOT_FOUND`; a 409 is `READY_REFUSED`.
@@ -710,7 +680,7 @@ Activation does not approve or submit a change.
 It uses REST only, sending an empty JSON object to `POST /a/changes/<id>/wip`.
 It accepts the same guards, checking them even if the change is already WIP.
 Readback must confirm WIP on the same open patch set and revision.
-Its confirmation uses `op: wip`, `wip: true`, and `already_wip`.
+Its confirmation uses `wip: true` and `already_wip`.
 The other fields match the ready confirmation.
 A closed change or HTTP 409 produces `WIP_REFUSED`.
 A readback mismatch produces `WIP_NOT_CONFIRMED`.

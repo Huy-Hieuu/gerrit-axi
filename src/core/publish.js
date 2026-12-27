@@ -30,7 +30,8 @@
  *
  * A push can carry more than a commit: Gerrit reads options off the magic ref,
  * and some of them vote or submit. `buildPushArgs` is the only place a push is
- * built, and the only options it can express are a topic and work-in-progress.
+ * built, and the only options it can express are a topic, work-in-progress and
+ * reviewers.
  */
 
 import { randomBytes } from 'node:crypto';
@@ -56,6 +57,19 @@ const OBJECT_ID = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
  * the ref, and `:` ends the refspec, so none of them may arrive inside a name.
  */
 const REF_NAME = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
+
+/**
+ * A reviewer as this tool will put one into a refspec: an email or a username.
+ * As narrow as `REF_NAME` for the same reason: `,` would start another option,
+ * and one of those is a vote.
+ */
+const REVIEWER = /^[A-Za-z0-9][A-Za-z0-9._+-]*(?:@[A-Za-z0-9][A-Za-z0-9.-]*)?$/;
+
+/**
+ * What Gerrit says on every push that worked. Any other line -- a warning about
+ * the message, votes the new patch set dropped -- is news, and is kept.
+ */
+const ROUTINE_MESSAGE = /^(?:SUCCESS|(?:New|Updated) Changes:|(?:Processing changes|Resolving deltas|Counting objects|Compressing objects|Total)\b.*|https?:\/\/\S+\/\+\/\d+\b.*)$/;
 
 /** Gerrit's answer to a push every commit of which it already holds. */
 const NO_NEW_CHANGES = 'no new changes';
@@ -115,6 +129,10 @@ const LOG_FIELDS = ['%H', '%T', '%P', '%an', '%ae', '%ad', '%cn', '%ce', '%cd', 
  * @property {{code: string, message: string}|null} leftBehindError  why the
  *   topic could not be asked; the push had already succeeded, so this is a
  *   warning on the publication rather than a failure of it
+ * @property {string[]} reviewersUnconfirmed  the reviewers asked for that the
+ *   server does not list on every change published, by email or username
+ * @property {string[]} serverMessages  what the server said about the push beyond
+ *   the routine, in its own words
  */
 
 /**
@@ -204,6 +222,22 @@ function checkRefName(name, what) {
 }
 
 /**
+ * @param {string} name
+ * @returns {string}
+ */
+function checkReviewer(name) {
+  // The refspec is a ref name to git too, which refuses these three.
+  if (typeof name !== 'string' || !REVIEWER.test(name) || name.includes('..') || name.endsWith('.')
+    || name.endsWith('.lock')) {
+    throw new GerritError(`refusing to publish with this reviewer: ${JSON.stringify(name)}`, {
+      code: 'BAD_REVIEWER',
+      remedy: 'Name a reviewer by email or username.',
+    });
+  }
+  return name;
+}
+
+/**
  * Where a publish pushes: Gerrit's SSH endpoint for the resolved project, the
  * same host, port and user every query goes to. Building it from the resolved
  * configuration rather than pushing to a remote by name means `--host` and the
@@ -241,25 +275,30 @@ export function pushUrl({ host, port, user, project }) {
 
 /**
  * The argv for the one push this tool makes: `commit` to `refs/for/<branch>`,
- * optionally with a topic and WIP. Exported so a test can pin it exactly.
+ * optionally with a topic, WIP and reviewers. Exported so a test can pin it
+ * exactly.
  *
- * Nothing else can be expressed. Gerrit also reads a vote (`l=`), a submit, and
- * reviewers off the magic ref; none of them has a parameter here, and the branch
- * and topic are screened so that neither can smuggle one in.
+ * Nothing else can be expressed. Gerrit also reads a vote (`l=`) and a submit
+ * off the magic ref; neither has a parameter here, and the branch, the topic and
+ * each reviewer are screened so that none can smuggle one in.
  *
  * @param {string} url
  * @param {string} commit
  * @param {string} branch
- * @param {{topic?: string|null, wip?: boolean}} [opts]
+ * @param {{topic?: string|null, wip?: boolean, reviewers?: readonly string[]}} [opts]
  * @returns {string[]}
  */
-export function buildPushArgs(url, commit, branch, { topic = null, wip = false } = {}) {
+export function buildPushArgs(url, commit, branch, { topic = null, wip = false, reviewers = [] } = {}) {
   if (!OBJECT_ID.test(commit)) {
     throw new GerritError(`not a commit id: ${commit}`, { code: 'GIT_FAILED' });
   }
   checkRefName(branch, 'branch');
   if (topic !== null) checkRefName(topic, 'topic');
-  const options = [...(topic === null ? [] : [`topic=${topic}`]), ...(wip === true ? ['wip'] : [])];
+  const options = [
+    ...(topic === null ? [] : [`topic=${topic}`]),
+    ...(wip === true ? ['wip'] : []),
+    ...reviewers.map((name) => `r=${checkReviewer(name)}`),
+  ];
   return [
     // A configured push.pushOption would ride along on every push; an empty
     // value clears the list, so the server receives only what is built here.
@@ -548,7 +587,7 @@ function existingChangeId(commit) {
  *
  * @param {import('./session.js').Session} session
  * @param {{shape: 'stack'|'squash', branch?: string|null, topic?: string|null, wip?: boolean,
- *          newChangeId?: () => string}} opts
+ *          reviewers?: readonly string[], newChangeId?: () => string}} opts
  *   `newChangeId` is the source of fresh Change-Ids, a parameter so a test can fix it
  * @returns {Promise<Publication>}
  */
@@ -557,6 +596,7 @@ export async function publishChanges(session, {
   branch = null,
   topic = null,
   wip = false,
+  reviewers = [],
   newChangeId = randomChangeId,
 }) {
   if (shape !== 'stack' && shape !== 'squash') {
@@ -567,6 +607,7 @@ export async function publishChanges(session, {
     throw new TypeError('a topic is set only on a stack publication');
   }
   if (topic !== null) checkRefName(topic, 'topic');
+  reviewers.forEach(checkReviewer);
   const url = pushUrl(session.config);
 
   // The repository is asked first, so a directory that is not one fails before
@@ -649,10 +690,10 @@ export async function publishChanges(session, {
   }
   const pushed = toPublish[toPublish.length - 1].commit;
 
-  const result = await git(session, buildPushArgs(url, pushed, server.branch, { topic, wip }), {
+  const result = await git(session, buildPushArgs(url, pushed, server.branch, { topic, wip, reviewers }), {
     timeoutMs: 300_000,
   });
-  const { newPatchSets } = parsePushResult(result);
+  const { newPatchSets, messages } = parsePushResult(result);
 
   // Read back what the server now holds for each Change-Id on this branch. A
   // Change-Id is only unique per project and branch -- a cherry-pick carries its
@@ -662,7 +703,7 @@ export async function publishChanges(session, {
     `project:${session.config.project} branch:${server.branch} (${
       toPublish.map((p) => `change:${p.changeId}`).join(' OR ')
     })`,
-    { limit: toPublish.length },
+    { limit: toPublish.length, include: reviewers.length > 0 ? ['reviewers'] : [] },
   );
   const byChangeId = new Map(found.map((change) => [change.id, change]));
   if (wip === true && toPublish.some((entry) => {
@@ -698,6 +739,13 @@ export async function publishChanges(session, {
     }),
     leftBehind,
     leftBehindError,
+    // A push the server answers with "no new changes" adds nobody, and a server
+    // may skip a reviewer it does not accept, so what it lists is the answer.
+    reviewersUnconfirmed: reviewers.filter((name) => (
+      !toPublish.every((entry) => byChangeId.get(entry.changeId)?.reviewers.some((account) => (
+        [account.email, account.username].some((known) => known?.toLowerCase() === name.toLowerCase())
+      ))))),
+    serverMessages: messages.filter((line) => !ROUTINE_MESSAGE.test(line)),
   };
 }
 

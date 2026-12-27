@@ -10,7 +10,7 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -132,7 +132,7 @@ function splitRow(line, { raw = false } = {}) {
 }
 
 test('one invocation answers about a whole list of changes', async () => {
-  const { code, out, runner } = await run(['show', '200101', '200102', '200103']);
+  const { code, out, runner } = await run(['show', '200101', '200102', '200103', '--fields', 'all']);
   assert.equal(code, EXIT.ok);
 
   // One ssh call, not three: a stack watch must not pay per change.
@@ -163,8 +163,8 @@ test('a label the server has grown adds a row and moves no column', async () => 
   // extra row; the changes table's own header must be identical to a run whose
   // result set has no such label, which is the property the screen-scraping
   // shell scripts this tier replaces could not have.
-  const stack = await run(['show', '200101', '200102', '200103']);
-  const single = await run(['show', '184458'], { ssh: 'query-detail.txt' });
+  const stack = await run(['show', '200101', '200102', '200103', '--fields', 'all']);
+  const single = await run(['show', '184458', '--fields', 'all'], { ssh: 'query-detail.txt' });
 
   const headerOf = (/** @type {string} */ text, /** @type {string} */ name) => (
     text.split('\n').find((line) => line.startsWith(`${name}[`))?.replace(/\[\d+\]/, '[n]')
@@ -191,7 +191,7 @@ test('a label the server has grown adds a row and moves no column', async () => 
 });
 
 test('every vote carries its label, its value, who cast it and when', async () => {
-  const { out } = await run(['show', '200103']);
+  const { out } = await run(['show', '200103', '--fields', 'votes']);
   const votes = table(out, 'votes').filter((v) => v.change === '200103');
   assert.deepEqual(votes.map((v) => [v.label, v.value, v.by]), [
     ['Quokka-Review', '1', 'grace'],
@@ -202,7 +202,7 @@ test('every vote carries its label, its value, who cast it and when', async () =
 });
 
 test('the stack comes back with the staleness flag a stack watch exists to notice', async () => {
-  const { out } = await run(['show', '200101', '200102', '200103']);
+  const { out } = await run(['show', '200101', '200102', '200103', '--fields', 'needed_by']);
 
   const depends = table(out, 'depends_on');
   assert.deepEqual(depends.map((d) => [d.change, d.related, d.current]), [
@@ -219,7 +219,7 @@ test('the stack comes back with the staleness flag a stack watch exists to notic
 test('needed_by says which dependents are live, asking for a dependent show was not given', async () => {
   // As Gerrit sends it: no isCurrentPatchSet on a neededBy entry, and the
   // child's outdated patch set listed beside its current one.
-  const { code, out, runner } = await run(['show', '200101'], {
+  const { code, out, runner } = await run(['show', '200101', '--fields', 'needed_by'], {
     ssh: { 'change:200101': 'query-needed-by.txt', 'change:200102': 'query-stack.txt' },
   });
   assert.equal(code, EXIT.ok);
@@ -252,7 +252,8 @@ test('cover messages are opt-in, and the query only asks for what will be emitte
   const messages = table(asked.out, 'messages');
   assert.deepEqual(messages.map((m) => m.patch_set), ['1', '1', '2'], 'oldest first');
   assert.equal(messages[1].author, 'buildbot');
-  assert.equal(messages[1].urls, 'https://ci.example.com/job/queue-reader/91/');
+  assert.equal('urls' in messages[1], false, 'a URL in a body shown whole is not repeated');
+  assert.match(messages[1].message, /https:\/\/ci\.example\.com\/job\/queue-reader\/91\//);
   assert.match(messages[1].message, /Build Failed/);
   assert.match(messages[1].message, /^Patch Set 1: Xylophone-Gate-1\n/, 'the body is verbatim');
 
@@ -281,15 +282,15 @@ test('inline comments come back typed, per change, with the bot split explicit',
     const comments = table(out, 'comments');
     assert.deepEqual([...new Set(comments.map((c) => c.change))], ['200103'],
       'a change with no comments contributes no rows, and attribution is per change');
-    assert.deepEqual(comments.map((c) => [c.file, c.line, c.bot, c.bot_kind]), [
-      ['/PATCHSET_LEVEL', 'null', 'true', 'ai-review'],
-      ['src/main/java/com/acme/widget/RetryCeiling.java', '18', 'true', 'ai-review'],
-      ['src/main/java/com/acme/widget/RetryCeiling.java', '18', 'false', 'null'],
+    assert.deepEqual(comments.map((c) => [c.file, c.line, c.bot]), [
+      ['/PATCHSET_LEVEL', 'null', 'true'],
+      ['src/main/java/com/acme/widget/RetryCeiling.java', '18', 'true'],
+      ['src/main/java/com/acme/widget/RetryCeiling.java', '18', 'false'],
     ]);
     assert.equal(comments[2].in_reply_to, 'stk0002');
     assert.equal(comments[2].author, 'alan');
     assert.deepEqual(comments.map((c) => c.unresolved), ['false', 'true', 'true']);
-    assert.equal(comments[0].severity, 'null', 'no severity patterns are configured');
+    assert.equal('severity' in comments[0], false, 'no severity patterns are configured');
 
     const bots = await run(['comments', '200103', '--bots'], { fetchRoutes: routes });
     assert.deepEqual(table(bots.out, 'comments').map((c) => c.author),
@@ -318,7 +319,7 @@ test('show --comments answers the whole watch in one invocation', async () => {
     assert.equal(code, EXIT.ok);
     // Readiness, labels, the stack and the inline comments, all from one call.
     assert.deepEqual(table(out, 'changes').map((c) => c.change), ['200102', '200103']);
-    assert.ok(table(out, 'labels').some((l) => l.label === 'Zebu-Herding'));
+    assert.ok(table(out, 'blocking').some((l) => l.label === 'Zebu-Herding'));
     assert.ok(table(out, 'depends_on').some((d) => d.current === 'false'));
     assert.deepEqual(table(out, 'comments').map((c) => c.id),
       ['stk0001', 'stk0002', 'stk0003']);
@@ -766,7 +767,7 @@ test('a version probe of the binary loads no module but the binary and the versi
   // answered before main.js, core or any transport is imported; --help, which
   // does need the command graph, is the control that shows the hook records.
   const { version } = JSON.parse(readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
-  const dir = mkdtempSync(path.join(tmpdir(), 'gerrit-axi-fast-path-'));
+  const dir = mkdtempSync(path.join(realpathSync(tmpdir()), 'gerrit-axi-fast-path-'));
   try {
     const log = path.join(dir, 'loaded.txt');
     const hooks = path.join(dir, 'hooks.mjs');
@@ -787,7 +788,7 @@ test('a version probe of the binary loads no module but the binary and the versi
     const loaded = (/** @type {string[]} */ argv) => {
       rmSync(log, { force: true });
       const child = spawnSync(process.execPath,
-        ['--import', pathToFileURL(register).href, path.join(REPO_ROOT, 'bin', 'gerrit-axi.js'), ...argv],
+        ['--disable-warning=DEP0205', '--import', pathToFileURL(register).href, path.join(REPO_ROOT, 'bin', 'gerrit-axi.js'), ...argv],
         { cwd: dir, env: { PATH: '' }, encoding: 'utf8' });
       const files = readFileSync(log, 'utf8').trim().split('\n')
         .map((url) => path.relative(REPO_ROOT, fileURLToPath(url)));
@@ -833,20 +834,15 @@ test('a bare invocation is the dashboard, not usage', async () => {
       `a query word beginning with "-" is read by Gerrit as an option: ${query}`);
   }
 
-  assert.match(out, /^op: dashboard$/m);
-  assert.match(out, /^user: ada$/m);
+  assert.match(out, /^bin: /);
   assert.match(out, /^total: 6$/m);
-  const sections = table(out, 'sections');
-  assert.deepEqual(sections.map((s) => [s.section, s.count, s.shown, s.more]), [
-    ['your_turn', '1', '1', 'false'],
-    ['wip', '1', '1', 'false'],
-    ['outgoing', '2', '2', 'false'],
-    ['incoming', '2', '2', 'false'],
-    ['cced', '0', '0', 'false'],
+  assert.deepEqual(table(out, 'sections'), [
+    { section: 'your_turn', count: '1' },
+    { section: 'wip', count: '1' },
+    { section: 'outgoing', count: '2' },
+    { section: 'incoming', count: '2' },
+    { section: 'cced', count: '0' },
   ]);
-  // Each section's query reproduces it on its own, ready for `status --query`.
-  assert.equal(sections[1].query, 'owner:self status:open is:wip');
-  assert.equal(sections[2].query, 'owner:self status:open NOT is:wip');
 
   const entries = table(out, 'entries');
   assert.deepEqual(entries.map((e) => [e.section, e.change]), [
@@ -864,7 +860,7 @@ test('a bare invocation is the dashboard, not usage', async () => {
     owner: 'alan',
     submit: 'OK',
   });
-  assert.match(out, /^help\[1\]: Run `gerrit-axi show 184458 --comments` for the full state of what awaits you$/m);
+  assert.match(out, /^help\[1\]: Run `gerrit-axi show 184458 --unresolved` for what blocks submit and the open comments$/m);
 });
 
 test('the dashboard answers to its name and to a bare option alike', async () => {
@@ -875,7 +871,6 @@ test('the dashboard answers to its name and to a bare option alike', async () =>
   // An option with no command is still the dashboard, with the option applied.
   const overridden = await run(['--host', 'review.example.org'], { ssh: DASHBOARD });
   assert.equal(overridden.code, EXIT.ok);
-  assert.match(overridden.out, /^host: review\.example\.org$/m);
   const ssh = overridden.runner.calls.find((c) => c.file === 'ssh');
   assert.ok(ssh?.args.includes('ada@review.example.org'));
 });
@@ -891,17 +886,18 @@ test('a change on two sections appears under each, and is counted once', async (
     ['your_turn', 'outgoing']);
   assert.deepEqual(entries.filter((e) => e.section === 'your_turn').map((e) => e.change),
     ['200103', '200102', '200101']);
-  assert.match(out, /^help\[1\]: Run `gerrit-axi show 200103 200102 200101 --comments`/m);
+  assert.match(out, /^help\[1\]: Run `gerrit-axi show 200103 200102 200101 --unresolved`/m);
 });
 
 test('--rows caps every section, and the size hint names the query for the rest', async () => {
   const { out } = await run(['--rows', '1'], { ssh: DASHBOARD });
-  assert.deepEqual(table(out, 'sections').map((s) => [s.section, s.count, s.shown, s.more]), [
-    ['your_turn', '1', '1', 'false'],
-    ['wip', '1', '1', 'false'],
-    ['outgoing', '2', '1', 'true'],
-    ['incoming', '2', '1', 'true'],
-    ['cced', '0', '0', 'false'],
+  const json = JSON.parse((await run(['--rows', '1', '--json'], { ssh: DASHBOARD })).out);
+  assert.deepEqual(json.sections.map((/** @type {any} */ s) => [s.section, s.count, s.shown, s.more]), [
+    ['your_turn', 1, 1, false],
+    ['wip', 1, 1, false],
+    ['outgoing', 2, 1, true],
+    ['incoming', 2, 1, true],
+    ['cced', 0, 0, false],
   ], 'count is what matched; shown is what this call emitted');
   assert.deepEqual(table(out, 'entries').map((e) => e.change),
     ['184458', '200103', '200102', '300202'], 'the newest row of each section survives');
@@ -914,8 +910,9 @@ test('--rows caps every section, and the size hint names the query for the rest'
 
 test('a page the server cut short is flagged, and its count is marked as a floor', async () => {
   const { out } = await run([], { ssh: { ...DASHBOARD, 'cc:self': 'query-more.txt' } });
-  const cced = table(out, 'sections').find((s) => s.section === 'cced');
-  assert.deepEqual([cced?.count, cced?.shown, cced?.more], ['1', '1', 'true']);
+  const json = await run(['--json'], { ssh: { ...DASHBOARD, 'cc:self': 'query-more.txt' } });
+  const cced = JSON.parse(json.out).sections.find((/** @type {any} */ s) => s.section === 'cced');
+  assert.deepEqual([cced?.count, cced?.shown, cced?.more], [1, 1, true]);
   // The total is unknown, so the hint claims more rather than every, and raises
   // the limit past the one this dashboard fetched with.
   assert.match(out,
@@ -936,9 +933,7 @@ test('an empty section is stated, never omitted', async () => {
   // Nothing awaiting you is a fact about your day, so its row stays and says so.
   const quiet = await run([], { ssh: { ...DASHBOARD, 'attention:self': 'query-empty.txt' } });
   assert.equal(quiet.code, EXIT.ok);
-  assert.deepEqual(table(quiet.out, 'sections')[0], {
-    section: 'your_turn', count: '0', shown: '0', more: 'false', query: 'attention:self status:open',
-  });
+  assert.deepEqual(table(quiet.out, 'sections')[0], { section: 'your_turn', count: '0' });
   assert.match(quiet.out, /^help\[1\]: Nothing awaits your attention\.$/m);
 
   // Nothing at all: every section present at zero, an empty table, and a way to
@@ -961,7 +956,7 @@ test('an empty section is stated, never omitted', async () => {
     'Run `gerrit-axi publish --stack --topic <t>` or `gerrit-axi publish --squash` to propose the commits on HEAD',
   ]);
   const toon = await run([], { ssh: empty });
-  assert.match(toon.out, /^entries: \[\]$/m);
+  assert.match(toon.out, /^total: 0$/m);
 });
 
 test('the dashboard under --json carries the same keys, typed', async () => {
@@ -1025,6 +1020,9 @@ test('the top-level help lists every option every subcommand takes', async () =>
   for (const flag of ['--json', '--host', '--user', '--port', '--project', '--rest-base']) {
     assert.ok(stdout.text.includes(flag), `gerrit-axi --help must mention ${flag}`);
   }
+  // An agent reads this before its first call, so its length is a cost every task
+  // pays. Detail belongs on the command's own page.
+  assert.ok(stdout.text.length <= 2200, `gerrit-axi --help is ${stdout.text.length} characters`);
 });
 
 test('the package declares both binaries and leaves the human one alone', () => {
@@ -1082,24 +1080,14 @@ for (const wip of [false, true]) test(`publish --stack with wip=${wip} is one ve
   assert.equal(pushes.length, 1);
   assert.equal(pushes[0].args.at(-1), `${c}:refs/for/main%topic=stack-of-three${wip ? ',wip' : ''}`);
 
-  assert.match(stdout.text, /^op: publish$/m);
-  assert.match(stdout.text, /^shape: stack$/m);
-  assert.match(stdout.text, /^new_patch_sets: true$/m);
-  assert.match(stdout.text, /^rewritten_from: null$/m, 'every commit had its Change-Id, so the branch is untouched');
-  const published = table(stdout.text, 'published');
-  assert.deepEqual(published.map((p) => [p.change, p.change_id, p.stamped, p.patch_set, p.current]), [
-    ['200101', `I${a}`, 'false', '4', 'true'],
-    ['200102', `I${b}`, 'false', '2', 'true'],
-    ['200103', `I${c}`, 'false', '1', 'true'],
+  assert.match(stdout.text, /^url: "https:\/\/gerrit\.example\.com\/c\/acme\/apps\/widget-console\/\+\/<change>"$/m,
+    'the one URL every change shares');
+  assert.deepEqual(table(stdout.text, 'published').map((p) => [p.change, p.patch_set, p.wip]), [
+    ['200101', '4', wip ? 'true' : undefined],
+    ['200102', '2', wip ? 'true' : undefined],
+    ['200103', '1', wip ? 'true' : undefined],
   ]);
-  // Joined to the same per-change table every other command emits.
-  assert.deepEqual(table(stdout.text, 'changes').map((row) => [row.change, row.topic]), [
-    ['200101', 'stack-of-three'],
-    ['200102', 'stack-of-three'],
-    ['200103', 'stack-of-three'],
-  ]);
-  assert.ok(table(stdout.text, 'changes').every((row) => row.wip === String(wip)));
-  assert.match(stdout.text, /^left_behind: \[\]$/m, 'every open change in the topic was just published');
+  assert.doesNotMatch(stdout.text, /^(?:notes|left_behind|server_messages|reviewers)/m, 'nothing needs saying');
 });
 
 test('publish --stack lists the open topic changes it left behind, and a failed look is a warning', async () => {
@@ -1142,13 +1130,12 @@ test('publish --stack lists the open topic changes it left behind, and a failed 
 
   const left = await publish(runnerWith({ stdout: fixture('query-stack.txt') }));
   assert.equal(left.code, EXIT.ok);
-  assert.deepEqual(table(left.out, 'left_behind').map((row) => [row.change, row.subject, row.patch_set, row.url]), [
-    ['200102', 'Give the queue reader its own retry ceiling', '2',
-      'https://gerrit.example.com/c/acme/apps/widget-console/+/200102'],
-    ['200103', 'Wire the retry ceiling to the managed configuration', '1',
-      'https://gerrit.example.com/c/acme/apps/widget-console/+/200103'],
+  assert.deepEqual(table(left.out, 'left_behind').map((row) => [row.change, row.subject, row.patch_set]), [
+    ['200102', 'Give the queue reader its own retry ceiling', '2'],
+    ['200103', 'Wire the retry ceiling to the managed configuration', '1'],
   ]);
-  assert.equal(left.out.includes('left_behind_warning'), false);
+  assert.match(left.out, /^url: "https:\/\/gerrit\.example\.com\/c\/acme\/apps\/widget-console\/\+\/200101"$/m);
+  assert.equal(/^notes/m.test(left.out), false);
 
   const failed = await publish(runnerWith({
     code: 255,
@@ -1156,8 +1143,8 @@ test('publish --stack lists the open topic changes it left behind, and a failed 
   }));
   assert.equal(failed.code, EXIT.ok, 'the push succeeded, so the publish did');
   assert.equal(failed.err, '');
-  assert.match(failed.out, /^ok: true$/m);
-  assert.match(failed.out, /^left_behind_warning: .*Connection refused/m);
+  assert.match(failed.out, /^change: 200101$/m);
+  assert.match(failed.out, /^notes\[1\]: .*Connection refused/m);
   assert.equal(/^left_behind\[/m.test(failed.out), false, 'unknown is not reported as empty');
 });
 
@@ -1183,10 +1170,7 @@ test('submit asks the server and nothing else, and reports what it merged', asyn
     // Readiness is the server's call at the moment of the submit, so nothing is
     // queried first to second-guess it.
     assert.equal(runner.calls.filter((call) => call.file === 'ssh').length, 0);
-    assert.match(out, /^op: submit$/m);
-    assert.match(out, /^change: 200101$/m);
-    assert.match(out, /^status: MERGED$/m);
-    assert.match(out, /^topic: stack-of-three$/m);
+    assert.equal(out, 'change: 200101\nstatus: MERGED\n');
   } finally {
     Session.prototype.token = restored;
   }

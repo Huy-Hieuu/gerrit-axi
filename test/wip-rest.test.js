@@ -62,7 +62,7 @@ for (const op of ['ready', 'wip']) {
     assert.ok(!JSON.stringify(record).includes(PLACEHOLDER_TOKEN));
     const toon = await run(t, op, { json: false });
     assert.equal(toon.code, EXIT.ok);
-    assert.match(toon.record, new RegExp(`^op: ${op}$`, 'm'));
+    assert.equal(toon.record, `change: 12345\npatch_set: 2\nwip: ${op === 'wip'}\n`);
   });
 
   test(`${op} REST checks guards even on a no-op and never writes closed or malformed changes`, async (t) => {

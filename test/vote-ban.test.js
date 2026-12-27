@@ -145,6 +145,7 @@ test('no operation the agent tier drives sends a vote, over ssh, git or HTTP', a
   const operations = [
     { argv: ['publish', '--stack', '--topic', 'stack-of-three'], log: stackLog, head: c },
     { argv: ['publish', '--squash'], log: squashLog, head: b },
+    { argv: ['publish', '--squash', '--reviewer', 'alan,grace@example.com', '--reviewer', 'ada'], log: squashLog, head: b },
     { argv: ['publish', '--stack', '--topic', 'stack-of-three', '--wip'], log: wipStackLog, head: c },
     { argv: ['publish', '--squash', '--wip'], log: squashLog, head: b },
     { argv: ['ready', '200101'], log: '', head: c },
@@ -215,6 +216,7 @@ test('no operation the agent tier drives sends a vote, over ssh, git or HTTP', a
   // The writes did happen, so the checks below are about real traffic.
   assert.ok(processes.some((p) => p.file === 'git' && p.args.includes('push')), 'no push was made');
   assert.ok(requests.some((r) => r.method === 'POST'), 'no submit was made');
+  assert.ok(processes.some((p) => p.args.at(-1)?.endsWith('%r=alan,r=grace@example.com,r=ada')), 'no reviewer was asked for');
   // The already-merged submit reads the change back, and that read is a GET.
   assert.deepEqual(requests.filter((r) => r.op === 'submit 200102').map((r) => `${r.method} ${r.path}`),
     ['POST /a/changes/200102/submit', 'GET /a/changes/200102']);
@@ -314,8 +316,8 @@ test('no operation the agent tier drives sends a vote, over ssh, git or HTTP', a
     for (const refspec of args.filter((arg) => arg.includes('refs/for/'))) {
       const options = refspec.includes('%') ? refspec.slice(refspec.indexOf('%') + 1).split(',') : [];
       for (const option of options) {
-        assert.match(option, /^(?:topic=.+|wip)$/,
-          `${op} pushed ${refspec}: only a topic or wip is allowed, and ${option} is not. ${WHY}`);
+        assert.match(option, /^(?:topic=.+|wip|r=[A-Za-z0-9._+@-]+)$/,
+          `${op} pushed ${refspec}: only a topic, wip or a reviewer is allowed, and ${option} is not. ${WHY}`);
       }
     }
   }

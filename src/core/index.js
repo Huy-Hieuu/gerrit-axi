@@ -94,6 +94,7 @@ export {
   normalizeComments,
   parseGerritTimestamp,
   sortComments,
+  threadUnresolved,
 } from './comments.js';
 
 export {
@@ -159,7 +160,6 @@ export {
   lineCount,
   postInlineComment,
   replyToComment,
-  threadUnresolved,
 } from './inline.js';
 
 export { AuthError, ConfigError, GerritError, TransportError } from './errors.js';

@@ -166,6 +166,19 @@ test('neither a branch nor a topic can smuggle a vote, a submit, or another ref 
   assert.throws(() => buildPushArgs(URL, 'HEAD', 'main'), GerritError, 'only a commit id is pushed');
 });
 
+test('a reviewer goes on the push as r= and can smuggle nothing else onto it', () => {
+  const sha = 'a'.repeat(40);
+  assert.equal(
+    buildPushArgs(URL, sha, 'main', { topic: 't', wip: true, reviewers: ['grace@example.com', 'ada.l+review'] }).at(-1),
+    `${sha}:refs/for/main%topic=t,wip,r=grace@example.com,r=ada.l+review`,
+  );
+  for (const bad of ['', 'grace,l=Quokka-Review+2', 'grace%submit', 'l=Quokka-Review+2', 'grace submit', '-grace',
+    'grace:refs/heads/main', 'grace\nada', 'a..b', 'grace.', 'grace.lock', 'grace@', 'a@b@c', 'grace@{1}', 'Grace <g>']) {
+    assert.throws(() => buildPushArgs(URL, sha, 'main', { reviewers: [bad] }),
+      (err) => err instanceof GerritError && err.code === 'BAD_REVIEWER', `should have refused: ${JSON.stringify(bad)}`);
+  }
+});
+
 test('the push goes to the resolved Gerrit endpoint, and a hostile part is refused', () => {
   assert.equal(pushUrl(CONFIG), URL);
   assert.throws(() => pushUrl({ ...CONFIG, project: null }), (err) => {
