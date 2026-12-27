@@ -14,7 +14,7 @@ records for an agent. They are siblings, not wrappers — see
 `gerrit`, for a person, is read-only: every operation is a query.
 `gerrit-axi` adds seven writes for agents:
 
-- `publish` pushes to `refs/for/<branch>`.
+- `publish` pushes to `refs/for/<branch>`, asking for reviewers when you name them.
 - `ready` activates a work-in-progress change.
 - `wip` marks an existing change work in progress.
 - `message` posts one change-level message with no label.
@@ -22,7 +22,7 @@ records for an agent. They are siblings, not wrappers — see
 - `reply` answers inside an existing comment thread, resolving it on request.
 - `submit` makes one REST call the server may refuse.
 
-It never votes, sets reviewers, or abandons.
+It never votes or abandons, and it adds a reviewer only as part of a publish.
 Gerrit evaluates its submit rules on the server and refuses a change without the required approvals.
 The tests forbid REST review endpoints and label push options throughout the codebase.
 Only `message.js` and `inline.js` may build the SSH review command, each with

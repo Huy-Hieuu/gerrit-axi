@@ -114,6 +114,12 @@ export const CHANGE_FIELDS = /** @type {const} */ ([
  */
 export const STATUS_FIELDS = /** @type {const} */ (['change', 'subject', 'status', 'submit']);
 
+/** The columns a `show` row carries by default; what blocks a submit is a table of its own. */
+export const SHOW_FIELDS = /** @type {const} */ (['change', 'subject', 'status', 'submit', 'patch_set']);
+
+/** The tables `show --fields` adds by name; `all` adds every one. */
+export const SHOW_TABLES = /** @type {const} */ (['labels', 'votes', 'depends_on', 'needed_by']);
+
 /** The per-label tables `status --fields` adds by name; `all` adds both. */
 export const STATUS_TABLES = /** @type {const} */ (['labels', 'votes']);
 

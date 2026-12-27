@@ -183,14 +183,7 @@ test('message reads stdin, posts on the current patch set, and names it in the r
   // received it on stdin either: it travels only as a word of the remote line.
   for (const call of runner.calls) assert.equal(call.input, undefined);
 
-  assert.match(out, /^ok: true$/m);
-  assert.match(out, /^op: message$/m);
-  assert.match(out, /^change: 200101$/m);
-  assert.match(out, /^patch_set: 4$/m);
-  assert.match(out, /^revision: [0-9a-f]{40}$/m);
-  assert.match(out, /^project: acme\/apps\/widget-console$/m);
-  assert.match(out, /^subject: Split the queue reader out of the daemon$/m);
-  assert.match(out, /^chars: 69$/m);
+  assert.equal(out, 'change: 200101\npatch_set: 4\n');
   assert.equal(err, '');
 });
 

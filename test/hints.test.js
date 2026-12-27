@@ -131,7 +131,7 @@ test('status follows a list with the detail view, and names submit only for what
   assert.equal(code, EXIT.ok);
   assert.equal(document.more, false);
   assert.deepEqual(document.help, [
-    'Run `gerrit-axi show <change>... --comments` for the full review state of a listed change',
+    'Run `gerrit-axi show <change>... --unresolved` for what blocks submit and the open comments',
     'Run `gerrit-axi submit <change>` for a change the server marks submittable: 184431',
   ]);
 
@@ -140,7 +140,7 @@ test('status follows a list with the detail view, and names submit only for what
   const named = await runJson(['status', '200101', '200102', '200103', '999999'], { ssh: 'query-stack.txt' });
   assert.equal(named.document.count, 3);
   assert.deepEqual(named.document.help, [
-    'Run `gerrit-axi show 200101 200102 200103 999999 --comments` for the full review state',
+    'Run `gerrit-axi show 200101 200102 200103 999999 --unresolved` for what blocks submit and the open comments',
     'Run `gerrit-axi submit <change>` for a change the server marks submittable: 200101',
     'Run `gerrit-axi show 200101 200102 200103 999999`; a number the server did not return is listed under missing',
   ]);
@@ -148,7 +148,7 @@ test('status follows a list with the detail view, and names submit only for what
   // Nothing in a raw query's result is submittable here, so no submit line.
   const raw = await runJson(['status', '--query', 'topic:stack-of-three'], { ssh: 'query-detail.txt' });
   assert.deepEqual(raw.document.help,
-    ['Run `gerrit-axi show <change>... --comments` for the full review state of a listed change']);
+    ['Run `gerrit-axi show <change>... --unresolved` for what blocks submit and the open comments']);
 });
 
 test('an empty status says where else to look, except for a raw query, whose answer is the zero', async () => {
@@ -203,7 +203,7 @@ test('every hint carries the connection overrides of the call it follows', async
   });
   assert.equal(code, EXIT.ok);
   assert.match(stdout.text,
-    /^help\[1\]: Run `gerrit-axi show 200103 200102 200101 --comments --host review\.example\.org` for the full state of what awaits you$/m);
+    /^help\[1\]: Run `gerrit-axi show 200103 200102 200101 --unresolved --host review\.example\.org` for what blocks submit and the open comments$/m);
 });
 
 test('show is self-contained: no help unless something was held back', async () => {
@@ -261,7 +261,7 @@ test('a comment body over the limit arrives cut, sized, and with --full named on
   assert.equal('help' in shownFull.document, false);
 }));
 
-test('a short comment body is whole and carries its size, in TOON and JSON alike', withToken(async () => {
+test('a short comment body is whole, and only JSON spends columns on saying so', withToken(async () => {
   const routes = [{ path: /\/changes\/200103\/comments$/, body: fixture('comments-stack.txt') }];
   const { document } = await runJson(['comments', '200103'], { fetchRoutes: routes });
   assert.deepEqual(document.comments.map((c) => [c.truncated, c.chars]),
@@ -276,16 +276,15 @@ test('a short comment body is whole and carries its size, in TOON and JSON alike
     runner: fakeRunner([{ match: (f, a) => f === 'git' && a.includes('remote'), result: { stdout: REMOTE } }]),
     fetchImpl: fakeFetch(routes),
   });
-  assert.match(stdout.text, /^comments\[3\]\{change,file,line,patch_set,author,bot,bot_kind,unresolved,severity,id,in_reply_to,updated,message,chars,truncated\}:$/m);
-  assert.match(stdout.text, /,36,false$/m);
-  assert.match(stdout.text, /^help\[1\]: Run `gerrit-axi show 200103 --messages all` for the cover messages and where each change stands$/m);
+  assert.match(stdout.text, /^comments\[3\]\{file,line,patch_set,author,bot,unresolved,id,in_reply_to,message\}:$/m);
+  assert.doesNotMatch(stdout.text, /^help/m);
 }));
 
 test('--full without anything it applies to is refused before any call', async () => {
   const { code, document, runner } = await runJson(['show', '200101', '--full']);
   assert.equal(code, EXIT.usage);
   assert.equal(document.code, 'BAD_USAGE');
-  assert.equal(document.error, '--full needs --messages or --comments; it lifts the cut on their bodies');
+  assert.equal(document.error, '--full needs --messages, --comments or --unresolved; it lifts the cut on their bodies');
   assert.equal('help' in document, false, 'the error text is the fix');
   assert.equal(runner.calls.filter((c) => c.file === 'ssh').length, 0);
 });

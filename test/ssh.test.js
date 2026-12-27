@@ -37,7 +37,7 @@ test('optional detail is added only when asked for, and only from the allowlist'
   assert.ok(detailed.includes('--dependencies'));
   // Still before the query and the limit, which must stay the last two elements.
   assert.deepEqual(detailed.slice(-2), ['change:184458', 'limit:100']);
-  assert.deepEqual(Object.keys(DETAIL_QUERY_FLAGS), ['comments', 'dependencies']);
+  assert.deepEqual(Object.keys(DETAIL_QUERY_FLAGS), ['comments', 'dependencies', 'reviewers']);
 
   const repeated = buildSshArgs(CONN, 'change:1', { include: ['comments', 'comments'] });
   assert.equal(repeated.filter((a) => a === '--comments').length, 1);

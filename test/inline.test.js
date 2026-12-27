@@ -20,14 +20,13 @@ import { Readable } from 'node:stream';
 import test from 'node:test';
 
 import { EXIT, main } from '../src/axi/main.js';
-import { normalizeComments } from '../src/core/comments.js';
+import { normalizeComments, threadUnresolved } from '../src/core/comments.js';
 import {
   buildInlineArgs,
   buildReviewInput,
   lineCount,
   postInlineComment,
   replyToComment,
-  threadUnresolved,
 } from '../src/core/inline.js';
 import { Session } from '../src/core/session.js';
 import { captureStream, fakeFetch, fakeRunner, fixture } from './helpers.js';
@@ -219,15 +218,10 @@ test('comment checks the file and line against the current patch set, then posts
     help: ['Run `gerrit-axi comments 200101` for the inline comments, this one included'],
   });
 
-  // The same record in TOON, and a line in the middle of the file is as good as the last.
+  // The default output, and a line in the middle of the file is as good as the last.
   const toon = await run(['comment', '200101', '--file', FILE, '--line', '3'], { stdin: 'Bound too early.' });
   assert.equal(toon.code, EXIT.ok, toon.out);
-  assert.match(toon.out, /^op: comment$/m);
-  assert.match(toon.out, /^patch_set: 4$/m);
-  assert.match(toon.out, /^line: 3$/m);
-  assert.match(toon.out, /^in_reply_to: null$/m);
-  assert.match(toon.out, /^unresolved: true$/m);
-  assert.match(toon.out, /^chars: 16$/m);
+  assert.equal(toon.out, 'change: 200101\npatch_set: 4\n', 'what the caller did not already know');
 });
 
 test('a file the patch set does not have, or a line it does not have, is refused before anything is written', async () => {

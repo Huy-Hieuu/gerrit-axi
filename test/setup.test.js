@@ -12,7 +12,7 @@
 
 import assert from 'node:assert/strict';
 import {
-  existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync,
+  existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -37,7 +37,8 @@ const DASHBOARD = {
  * it, so no keyring is found and the credential store is the home's files.
  */
 function tempHome() {
-  const home = mkdtempSync(path.join(os.tmpdir(), 'gerrit-axi-setup-'));
+  // Resolved, because the tool resolves its own path and a temp dir may be a symlink.
+  const home = mkdtempSync(path.join(realpathSync(os.tmpdir()), 'gerrit-axi-setup-'));
   const exec = path.join(home, 'install', 'bin', 'gerrit-axi.js');
   mkdirSync(path.dirname(exec), { recursive: true });
   writeFileSync(exec, '#!/usr/bin/env node\n');
@@ -501,7 +502,7 @@ test('the bare home view opens with the bin and description the ambient view pri
 
     // TOON, the default, names the tool before the live data.
     const toon = await run([], { env, exec });
-    assert.match(toon.out, /^ok: true\nop: dashboard\nbin: ~\/install\/bin\/gerrit-axi\.js\ndescription: /);
+    assert.match(toon.out, /^bin: ~\/install\/bin\/gerrit-axi\.js\ndescription: /);
   } finally {
     cleanup();
   }
@@ -525,7 +526,7 @@ test('the ambient view in a Gerrit checkout is counts and next steps, never rows
       { section: 'cced', count: 0 },
     ]);
     assert.deepEqual(view.help, [
-      'Run `gerrit-axi show 184458 --comments` for the full state of what awaits you',
+      'Run `gerrit-axi show 184458 --unresolved` for what blocks submit and the open comments',
       'Run `gerrit-axi` for the changes in each section',
       'Not signed in: run `gerrit auth login` so inline comments and submit can reach the server',
     ]);

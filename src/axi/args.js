@@ -13,7 +13,7 @@
  */
 
 import { UsageError } from './output.js';
-import { CHANGE_FIELDS, STATUS_FIELDS, STATUS_TABLES } from './records.js';
+import { CHANGE_FIELDS, SHOW_FIELDS, SHOW_TABLES, STATUS_FIELDS, STATUS_TABLES } from './records.js';
 
 /** Applies to every subcommand; overrides every config tier. */
 const GLOBAL_WITH_VALUE = new Set(['--host', '--user', '--port', '--project', '--rest-base']);
@@ -33,10 +33,13 @@ const GLOBAL_OPTIONS = ['--json', '--host', '--user', '--port', '--project', '--
 export const COMMAND_OPTIONS = {
   dashboard: { withValue: ['--rows'], boolean: ['--ambient'] },
   status: { withValue: ['--query', '--limit', '--fields'], boolean: [] },
-  show: { withValue: ['--messages'], boolean: ['--comments', '--bots', '--humans', '--full'] },
-  comments: { withValue: [], boolean: ['--bots', '--humans', '--full'] },
+  show: {
+    withValue: ['--messages', '--fields'],
+    boolean: ['--unresolved', '--comments', '--bots', '--humans', '--full'],
+  },
+  comments: { withValue: [], boolean: ['--unresolved', '--bots', '--humans', '--full'] },
   auth: { withValue: [], boolean: [] },
-  publish: { withValue: ['--topic', '--branch'], boolean: ['--stack', '--squash', '--wip'] },
+  publish: { withValue: ['--topic', '--branch', '--reviewer'], boolean: ['--stack', '--squash', '--wip'] },
   ready: { withValue: ['--patch-set', '--revision'], boolean: [] },
   wip: { withValue: ['--patch-set', '--revision'], boolean: [] },
   submit: { withValue: [], boolean: [] },
@@ -46,6 +49,9 @@ export const COMMAND_OPTIONS = {
   watch: { withValue: ['--interval', '--timeout', '--since'], boolean: [] },
   setup: { withValue: [], boolean: ['--remove'] },
 };
+
+/** Options that take a comma-separated list; giving one twice adds to it rather than replacing it. */
+const LISTS = new Set(['--reviewer']);
 
 /**
  * @typedef {Object} ParsedArgs
@@ -72,6 +78,9 @@ export function parseArgs(argv, command) {
   /** @type {Record<string, string|boolean>} */
   const flags = {};
   let onlyPositional = false;
+  const set = (/** @type {string} */ name, /** @type {string} */ value) => {
+    flags[name] = LISTS.has(name) && name in flags ? `${flags[name]},${value}` : value;
+  };
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -89,7 +98,7 @@ export function parseArgs(argv, command) {
       const name = arg.slice(0, eq);
       if (booleans.has(name)) throw new UsageError(`${name} does not take a value`);
       if (!withValue.has(name)) throw unknownOption(name, command);
-      flags[name] = arg.slice(eq + 1);
+      set(name, arg.slice(eq + 1));
       continue;
     }
     if (withValue.has(arg)) {
@@ -97,7 +106,7 @@ export function parseArgs(argv, command) {
       if (value === undefined || (value.startsWith('-') && value !== '-')) {
         throw new UsageError(`${arg} needs a value`);
       }
-      flags[arg] = value;
+      set(arg, value);
       i += 1;
       continue;
     }
@@ -239,38 +248,49 @@ export function messageCount(value) {
 }
 
 /**
- * `status --fields a,b` -- the columns and tables a `status` document carries
- * beyond its default. A name is a `changes` column, `labels` or `votes` for that
- * table, or `all` for every column and both tables. The default columns are
- * always carried, so a list names only what it adds. A name that is none of
- * these is refused before the server is asked, with the ones that are.
+ * `--fields a,b` -- the columns and tables a document carries beyond its
+ * default. A name is a `changes` column, a table, or `all` for every one of
+ * both. The default columns are always carried, so a list names only what it
+ * adds. A name that is none of these is refused before the server is asked, with
+ * the ones that are.
  *
  * @param {string|boolean|undefined} value
+ * @param {{command: string, defaults: readonly string[], tables: readonly string[]}} spec
  * @returns {{columns: Set<string>, tables: Set<string>}}
  */
-export function statusFields(value) {
-  const columns = new Set(/** @type {readonly string[]} */ (STATUS_FIELDS));
+function fieldList(value, spec) {
+  const columns = new Set(spec.defaults);
   const tables = new Set();
   if (typeof value !== 'string') return { columns, tables };
   const names = value.split(',').map((name) => name.trim()).filter((name) => name !== '');
-  const known = [...CHANGE_FIELDS, ...STATUS_TABLES, 'all'];
+  const known = [...CHANGE_FIELDS, ...spec.tables, 'all'];
   const valid = `Fields: ${known.join(', ')}.`;
   if (names.length === 0) throw new UsageError('--fields needs at least one field name', valid);
   for (const name of names) {
     if (name === 'all') {
       for (const field of CHANGE_FIELDS) columns.add(field);
-      for (const table of STATUS_TABLES) tables.add(table);
-    } else if ((/** @type {readonly string[]} */ (STATUS_TABLES)).includes(name)) {
+      for (const table of spec.tables) tables.add(table);
+    } else if (spec.tables.includes(name)) {
       tables.add(name);
     } else if ((/** @type {readonly string[]} */ (CHANGE_FIELDS)).includes(name)) {
       columns.add(name);
     } else {
       const near = nearest(name, known);
-      throw new UsageError(`unknown field for status: ${name}`,
+      throw new UsageError(`unknown field for ${spec.command}: ${name}`,
         `${near ? `Did you mean ${near}? ` : ''}${valid}`);
     }
   }
   return { columns, tables };
+}
+
+/** @param {string|boolean|undefined} value */
+export function statusFields(value) {
+  return fieldList(value, { command: 'status', defaults: STATUS_FIELDS, tables: STATUS_TABLES });
+}
+
+/** @param {string|boolean|undefined} value */
+export function showFields(value) {
+  return fieldList(value, { command: 'show', defaults: SHOW_FIELDS, tables: SHOW_TABLES });
 }
 
 /**

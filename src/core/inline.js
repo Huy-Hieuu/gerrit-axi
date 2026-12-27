@@ -31,7 +31,7 @@
  * When a check fails the write is refused, not sent.
  */
 
-import { normalizeComments } from './comments.js';
+import { normalizeComments, threadUnresolved } from './comments.js';
 import { GerritError, TransportError } from './errors.js';
 import { assertPostableMessage } from './message.js';
 import { assertRestOk, restGetJson, restGetRaw } from './rest.js';
@@ -269,37 +269,6 @@ export async function replyToComment(session, change, commentId, { text, resolve
     unresolved,
     chars: body.length,
   };
-}
-
-/**
- * The resolved state of the thread a comment belongs to: that of the thread's
- * latest comment, which is how Gerrit shows a thread. The thread is the root the
- * comment descends from and everything that descends from that root.
- *
- * @param {readonly import('./comments.js').Comment[]} comments  every comment on the change
- * @param {import('./comments.js').Comment} comment
- * @returns {boolean}
- */
-export function threadUnresolved(comments, comment) {
-  const byId = new Map(comments.filter((c) => c.id !== null).map((c) => [c.id, c]));
-  let root = comment;
-  const climbed = new Set();
-  while (root.inReplyTo !== null && byId.has(root.inReplyTo) && !climbed.has(root.id)) {
-    climbed.add(root.id);
-    root = /** @type {import('./comments.js').Comment} */ (byId.get(root.inReplyTo));
-  }
-  const thread = [root];
-  const seen = new Set([root.id]);
-  for (let i = 0; i < thread.length; i += 1) {
-    for (const c of comments) {
-      if (c.inReplyTo === thread[i].id && c.id !== null && !seen.has(c.id)) {
-        seen.add(c.id);
-        thread.push(c);
-      }
-    }
-  }
-  const latest = thread.reduce((a, b) => ((b.updated?.getTime() ?? 0) >= (a.updated?.getTime() ?? 0) ? b : a));
-  return latest.unresolved;
 }
 
 /**

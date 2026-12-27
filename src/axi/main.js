@@ -28,6 +28,7 @@ import {
   opWatch,
   opWip,
 } from './commands.js';
+import { compact } from './compact.js';
 import { COMMAND_HELP, USAGE } from './help.js';
 import { COMMAND_TEMPLATES, errorHelp } from './hints.js';
 import { opSetup } from './setup.js';
@@ -163,7 +164,7 @@ export async function main(argv, io = {}) {
       session: /** @type {any} */ (session), args, stdin, connect, env, execPath, cwd, sleep, now,
     };
     const document = await OPS[op](ctx);
-    out(serialize(document, { json: args.json }));
+    out(serialize(args.json ? document : compact(document, op, args), { json: args.json }));
     return op === 'watch' && document.changed === false ? EXIT.timeout : EXIT.ok;
   } catch (error) {
     return fail(error, op);

@@ -131,6 +131,7 @@ const BLOCKING_LABEL_STATUSES = new Set(['NEED', 'REJECT', 'IMPOSSIBLE']);
  * @property {Dependency[]} dependsOn      empty unless the query asked for them
  * @property {Dependency[]} neededBy       empty unless the query asked for them
  * @property {ChangeMessage[]} messages    empty unless the query asked for them
+ * @property {Account[]} reviewers         empty unless the query asked for them
  * @property {any} raw                     the untouched server row
  */
 
@@ -359,6 +360,8 @@ export function normalizeChange(row) {
     dependsOn: normalizeDependencies(row?.dependsOn),
     neededBy: normalizeDependencies(row?.neededBy),
     messages: deriveMessages(row),
+    reviewers: (Array.isArray(row?.allReviewers) ? row.allReviewers : [])
+      .map(normalizeAccount).filter((/** @type {Account|null} */ account) => account !== null),
     raw: row,
   };
 }

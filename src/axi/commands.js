@@ -13,7 +13,11 @@
  * something happens on one of them, then answers once.
  *
  * The writes are `publish`, `ready`, `wip`, `submit`, `message`, `comment` and
- * `reply`: nothing here records a vote or sets reviewers.
+ * `reply`: nothing here records a vote, and only `publish` names a reviewer.
+ *
+ * Each builds the complete document, which `--json` prints. compact.js cuts it to
+ * the default output, so nothing here decides what an agent does not need to see
+ * except the hints: under `--json` a write also says where to read its result.
  *
  * A document carries `help[]` -- the next steps, as complete commands -- only
  * where the next step is not obvious: after a list, after a write, after a
@@ -41,7 +45,7 @@ import { readyChange, wipChange } from '../core/ready.js';
 import { submitChange } from '../core/submit.js';
 import { WATCH_DEFAULT_INTERVAL_SECONDS, WATCH_MIN_INTERVAL_SECONDS, watchChanges } from '../core/watch.js';
 import { encodeBaseline, readSince } from './baseline.js';
-import { changeNumbers, messageCount, positiveInt, statusFields } from './args.js';
+import { changeNumbers, messageCount, positiveInt, showFields, statusFields } from './args.js';
 import { command, invocation, submittableHint, truncationHint } from './hints.js';
 import { hookCommand, tildify } from './setup.js';
 import {
@@ -256,7 +260,7 @@ async function ambientView({ args, connect, env = {}, execPath = '' }) {
     else if (by.your_turn.count === 0) help.push('Nothing awaits your attention.');
     else {
       const numbers = by.your_turn.kept.map((change) => change.number);
-      help.push(`Run \`${run(['show', ...numbers, '--comments'])}\` for the full state of what awaits you`);
+      help.push(`Run \`${run(['show', ...numbers, '--unresolved'])}\` for what blocks submit and the open comments`);
     }
     for (const s of sections.filter((section) => section.serverMore)) {
       help.push(`Run \`${run(['status', '--query', s.query, '--limit', DASHBOARD_FETCH_LIMIT * 10])}\``
@@ -338,7 +342,7 @@ function dashboardHelp(sections, total, overrides) {
     help.push('Nothing awaits your attention.');
   } else {
     const numbers = by.your_turn.kept.map((change) => change.number);
-    help.push(`Run \`${run(['show', ...numbers, '--comments'])}\` for the full state of what awaits you`);
+    help.push(`Run \`${run(['show', ...numbers, '--unresolved'])}\` for what blocks submit and the open comments`);
   }
   for (const s of sections) {
     if (!s.more) continue;
@@ -436,8 +440,8 @@ function statusHelp(spec, args, rows, more, limit) {
   const named = spec.kind === 'changes' ? spec.numbers.map(String) : [];
   if (rows.length > 0) {
     help.push(spec.kind === 'changes'
-      ? `Run \`${run(['show', ...named, '--comments'])}\` for the full review state`
-      : `Run \`${run(['show', '<change>...', '--comments'])}\` for the full review state of a listed change`);
+      ? `Run \`${run(['show', ...named, '--unresolved'])}\` for what blocks submit and the open comments`
+      : `Run \`${run(['show', '<change>...', '--unresolved'])}\` for what blocks submit and the open comments`);
     const ready = submittableHint(rows, overrides);
     if (ready) help.push(ready);
   } else if (spec.kind === 'attention') {
@@ -485,10 +489,11 @@ export async function opShow({ session, args }) {
   }
 
   const keep = messageCount(args.flags['--messages']);
-  const wantComments = args.flags['--comments'] === true;
+  const wantComments = args.flags['--comments'] === true || args.flags['--unresolved'] === true;
+  showFields(args.flags['--fields']); // refused here, before the server is asked
   const full = args.flags['--full'] === true;
   if (full && keep === 0 && !wantComments) {
-    throw new UsageError('--full needs --messages or --comments; it lifts the cut on their bodies');
+    throw new UsageError('--full needs --messages, --comments or --unresolved; it lifts the cut on their bodies');
   }
   // The cover messages cost the server work per row, so they are only asked for
   // when they will be emitted. The stack is always asked for: a stale parent
@@ -516,6 +521,10 @@ export async function opShow({ session, args }) {
     depends_on: changes.flatMap((change) => dependencyRows(change, 'dependsOn')),
     needed_by: changes.flatMap((change) => dependencyRows(change, 'neededBy')),
   };
+  const ruleErrors = changes.filter((change) => change.readiness.errorMessage !== null);
+  if (ruleErrors.length > 0) {
+    document.rule_errors = ruleErrors.map((change) => ({ change: change.number, error: change.readiness.errorMessage }));
+  }
   /** @type {string[]} */
   const help = [];
   if (keep > 0) {
@@ -556,13 +565,13 @@ export async function opComments({ session, args }) {
 
   // After the list: the cover messages, which are the half of the review this
   // table cannot carry. After an empty filtered list: the filter itself.
-  const filtered = args.flags['--bots'] === true || args.flags['--humans'] === true;
+  const filtered = ['--bots', '--humans', '--unresolved'].some((flag) => args.flags[flag] === true);
   const named = numbers.map(String);
   /** @type {string[]} */
   const help = [];
   if (rows.length === 0 && filtered) {
     help.push(`Run \`${command(['comments', ...named], args.overrides)}\` for the comments the filter excluded`);
-  } else {
+  } else if (rows.length === 0 || args.json) {
     help.push(`Run \`${command(['show', ...named, '--messages', 'all'], args.overrides)}\` for the cover messages`
       + (rows.length === 0
         ? '; a review written there carries no inline comment'
@@ -570,7 +579,7 @@ export async function opComments({ session, args }) {
   }
   const cut = truncationHint('comments', args, /** @type {any[]} */ (rows));
   if (cut) help.push(cut);
-  return { ok: true, op: 'comments', count: rows.length, comments: rows, help };
+  return { ok: true, op: 'comments', count: rows.length, comments: rows, ...withHelp(help) };
 }
 
 /**
@@ -591,7 +600,9 @@ async function gatherComments(session, numbers, flags) {
   /** @type {Array<Record<string, unknown>>} */
   const rows = [];
   for (const number of numbers) {
-    const comments = await listComments(session, number, { botsOnly, humansOnly });
+    const comments = await listComments(session, number, {
+      botsOnly, humansOnly, unresolvedOnly: flags['--unresolved'] === true,
+    });
     rows.push(...commentRows(number, comments, full));
   }
   return rows;
@@ -660,11 +671,19 @@ export async function opPublish({ session, args }) {
   }
   const branch = typeof flags['--branch'] === 'string' ? flags['--branch'] : null;
 
+  const reviewers = typeof flags['--reviewer'] === 'string'
+    ? flags['--reviewer'].split(',').map((name) => name.trim()).filter((name) => name !== '') : [];
+  if (flags['--reviewer'] !== undefined && reviewers.length === 0) {
+    throw new UsageError('--reviewer needs an email or username', undefined,
+      [`Run \`${invocation('publish', args, { set: { '--reviewer': '<email>' } })}\``]);
+  }
+
   const publication = await publishChanges(session, {
     shape: stack ? 'stack' : 'squash',
     branch,
     topic,
     wip: flags['--wip'] === true,
+    reviewers,
   });
   const changes = publication.published
     .map((entry) => entry.change)
@@ -688,7 +707,9 @@ export async function opPublish({ session, args }) {
     ...(publication.leftBehindError === null ? {} : {
       left_behind_warning: `could not list the topic's other open changes: ${publication.leftBehindError.message}`,
     }),
-    help: publishHelp(publication, rows, overrides),
+    ...(reviewers.length === 0 ? {} : { reviewers, reviewers_unconfirmed: publication.reviewersUnconfirmed }),
+    ...(publication.serverMessages.length === 0 ? {} : { server_messages: publication.serverMessages }),
+    ...withHelp(publishHelp(publication, rows, args)),
   };
 }
 
@@ -698,17 +719,19 @@ export async function opPublish({ session, args }) {
  * a squash that made a patch set, the message that says what it changed, since
  * the squash carries the oldest commit's message; and `submit` only for a
  * change the server already marks submittable, which a fresh push rarely is.
+ * The default output carries only the last and the left-behind: the others say
+ * what a caller that has just published knows to do.
  *
  * @param {import('../core/publish.js').Publication} publication
  * @param {Array<Record<string, string|number|boolean|null>>} rows
- * @param {import('./args.js').ParsedArgs['overrides']} overrides
+ * @param {import('./args.js').ParsedArgs} args
  * @returns {string[]}
  */
-function publishHelp(publication, rows, overrides) {
+function publishHelp(publication, rows, { overrides, json }) {
   const run = (/** @type {Array<string|number>} */ words) => command(words, overrides);
   const numbers = publication.published.map((entry) => entry.change?.number ?? '<change>');
-  const help = [`Run \`${run(['show', ...numbers, '--comments'])}\` to follow the review`];
-  if (publication.shape === 'stack' && publication.topic !== null) {
+  const help = json ? [`Run \`${run(['show', ...numbers, '--comments'])}\` to follow the review`] : [];
+  if (json && publication.shape === 'stack' && publication.topic !== null) {
     help.push(`Run \`${run(['status', '--query', `topic:${publication.topic}`])}\` for the stack as the server lists it`);
   }
   const behind = publication.leftBehind ?? [];
@@ -719,7 +742,7 @@ function publishHelp(publication, rows, overrides) {
       + ` in topic ${publication.topic} whose commits are no longer on HEAD (left_behind);`
       + ' abandon each one dropped on purpose, since a server that submits topics whole would merge it too');
   }
-  if (publication.shape === 'squash' && publication.newPatchSets) {
+  if (json && publication.shape === 'squash' && publication.newPatchSets) {
     help.push(`Run \`${run(['message', numbers[0], '--file', '<path>'])}\` to say what this patch set changed,`
       + " since the squash carries the oldest commit's message");
   }
